@@ -357,6 +357,7 @@ fun ReplaceTextDialog(
     )
 }
 
+@Composable
 fun CompressPdfDialog(
     doc: PdfDocumentEntity,
     onDismiss: () -> Unit,
