@@ -482,7 +482,19 @@ object PdfTextEditor {
         }
         val topPt = firstBaselineTopPt - (firstAscent / scale)
         val pdfY = (box.lowerLeftY + pageH) - (topPt + drawHeightPt)
-        cs.drawImage(pdImage, drawX, pdfY, drawWidthPt, drawHeightPt)
+        // Safety net: never let the replacement spill across the page. If the measured
+        // text is bigger than the block it replaces, shrink it to fit.
+        val boxWidthPt = (block.normWidth * pageW).coerceAtLeast(1f)
+        val boxHeightPt = (block.normHeight * pageH).coerceAtLeast(1f)
+        val fit = minOf(
+            1f,
+            (boxWidthPt * 1.05f) / drawWidthPt.coerceAtLeast(0.01f),
+            (boxHeightPt * 1.30f) / drawHeightPt.coerceAtLeast(0.01f)
+        )
+        val finalWidth = drawWidthPt * fit
+        val finalHeight = drawHeightPt * fit
+        val finalY = (box.lowerLeftY + pageH) - (topPt + finalHeight)
+        cs.drawImage(pdImage, drawX, finalY, finalWidth, finalHeight)
         bmp.recycle()
     }
 
@@ -935,7 +947,16 @@ object PdfTextEditor {
                 (desc != null && (desc.isForceBold || desc.fontWeight >= 600f))
             val isItalic = lower.contains("italic") || lower.contains("oblique") ||
                 (desc != null && desc.isItalic)
-            val sz = max(tp.fontSizeInPt, tp.heightDir * 1.15f).coerceIn(5f, 96f)
+            // fontSizeInPt already accounts for the page's text matrix. heightDir is in
+            // text space and on some PDFs it is many times larger, so it is only a
+            // fallback. Taking max() of the two blew the replacement text up to 96 pt.
+            val ptSize = tp.fontSizeInPt
+            val heightSize = tp.heightDir * 1.15f
+            val sz = when {
+                ptSize in 4f..96f -> ptSize
+                heightSize in 4f..96f -> heightSize
+                else -> ptSize.coerceIn(5f, 96f)
+            }
             return StyleMeta(rawFontName, clean, family, isBold, isItalic, sz)
         }
 
