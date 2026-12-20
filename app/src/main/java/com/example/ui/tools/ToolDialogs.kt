@@ -310,6 +310,53 @@ fun MergePdfsDialog(
 }
 
 @Composable
+fun ReplaceTextDialog(
+    doc: PdfDocumentEntity,
+    onDismiss: () -> Unit,
+    onConfirm: (find: String, replace: String) -> Unit
+) {
+    var find by remember(doc.id) { mutableStateOf("") }
+    var replace by remember(doc.id) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit text in this PDF") },
+        text = {
+            Column {
+                Text(
+                    text = "The new text keeps the original position and font size, so the page layout does not shift. The old text stays underneath, so it can still be found by search.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = find,
+                    onValueChange = { find = it },
+                    label = { Text("Text to find") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = replace,
+                    onValueChange = { replace = it },
+                    label = { Text("Replace with") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(find.trim(), replace) },
+                enabled = find.isNotBlank()
+            ) { Text("Replace") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
 fun CompressPdfDialog(
     doc: PdfDocumentEntity,
     onDismiss: () -> Unit,

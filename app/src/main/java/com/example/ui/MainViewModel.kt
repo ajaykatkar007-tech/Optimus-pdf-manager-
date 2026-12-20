@@ -149,6 +149,21 @@ class MainViewModel(val repository: FolioRepository) : ViewModel() {
         _libraryFilter.value = filter
     }
 
+    fun replaceTextInDocument(
+        doc: PdfDocumentEntity,
+        find: String,
+        replace: String,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = runCatching {
+                repository.replaceTextInDocument(doc, find, replace, "${doc.title} (edited)")
+            }
+            result.onSuccess { openDocument(it.id) }
+            result.onFailure { onError(it.message ?: "Could not edit this PDF.") }
+        }
+    }
+
     fun openDocument(docId: Long) {
         _openDocumentId.value = docId
         _activeScreen.value = ActiveScreen.Viewer(docId)

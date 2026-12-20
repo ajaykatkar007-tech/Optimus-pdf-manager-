@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HistoryEdu
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.Icon
@@ -86,6 +87,7 @@ fun ToolsScreen(
     onOrganizePages: () -> Unit,
     onRotatePages: () -> Unit,
     onCompressPdf: () -> Unit,
+    onEditText: () -> Unit,
     onPrintPdf: () -> Unit,
     contentPadding: PaddingValues
 ) {
@@ -188,6 +190,7 @@ fun ToolsScreen(
                 title = stringResource(R.string.section_optimize),
                 items = listOf(
                     ToolTileData("Compress PDF", "Reduce document size", Icons.Filled.Compress, ToolTeal, ToolTealSoft, "tool_compress", onCompressPdf),
+                    ToolTileData("Edit PDF Text", "Change words, keep the font", Icons.Filled.TextFields, ToolSlate, ToolSlateSoft, "tool_edit_text", onEditText),
                     ToolTileData("Print PDF", "Send to system printer", Icons.Filled.Print, ToolSlate, ToolSlateSoft, "tool_print", onPrintPdf)
                 )
             )

@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -109,6 +110,7 @@ import com.example.ui.tools.ImagesToPdfDialog
 import com.example.ui.tools.MergePdfsDialog
 import com.example.ui.tools.OrganizePagesScreen
 import com.example.ui.tools.PickDocumentDialog
+import com.example.ui.tools.ReplaceTextDialog
 import com.example.ui.tools.SignaturesScreen
 import com.example.ui.viewer.PdfViewerScreen
 import java.io.File
@@ -228,6 +230,7 @@ private enum class PendingDocAction(val dialogTitle: String) {
     ORGANIZE("Select PDF to Organize"),
     ROTATE("Select PDF to Rotate"),
     COMPRESS("Select PDF to Compress"),
+    EDIT_TEXT("Select PDF to edit text"),
     PRINT("Select PDF to Print")
 }
 
@@ -267,6 +270,7 @@ private fun FolioPdfAppRoot(
     var deleteDoc by remember { mutableStateOf<PdfDocumentEntity?>(null) }
     var infoDoc by remember { mutableStateOf<PdfDocumentEntity?>(null) }
     var compressDoc by remember { mutableStateOf<PdfDocumentEntity?>(null) }
+    var textEditDoc by remember { mutableStateOf<PdfDocumentEntity?>(null) }
 
     var showCreateNoteDialog by remember { mutableStateOf(false) }
     var showMergeDialog by remember { mutableStateOf(false) }
@@ -508,6 +512,7 @@ private fun FolioPdfAppRoot(
                                     onOrganizePages = { pendingDocAction = PendingDocAction.ORGANIZE },
                                     onRotatePages = { pendingDocAction = PendingDocAction.ROTATE },
                                     onCompressPdf = { pendingDocAction = PendingDocAction.COMPRESS },
+                                    onEditText = { pendingDocAction = PendingDocAction.EDIT_TEXT },
                                     onPrintPdf = { pendingDocAction = PendingDocAction.PRINT },
                                     contentPadding = statusTop
                                 )
@@ -634,6 +639,19 @@ private fun FolioPdfAppRoot(
             )
         }
 
+        textEditDoc?.let { doc ->
+            ReplaceTextDialog(
+                doc = doc,
+                onDismiss = { textEditDoc = null },
+                onConfirm = { find, replace ->
+                    textEditDoc = null
+                    viewModel.replaceTextInDocument(doc, find, replace) { message ->
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            )
+        }
+
         if (showCreateNoteDialog) {
             CreateNotePdfDialog(
                 onDismiss = { showCreateNoteDialog = false },
@@ -693,6 +711,9 @@ private fun FolioPdfAppRoot(
                         }
                         PendingDocAction.COMPRESS -> {
                             compressDoc = doc
+                        }
+                        PendingDocAction.EDIT_TEXT -> {
+                            textEditDoc = doc
                         }
                         PendingDocAction.PRINT -> {
                             (context as? Activity)?.let { viewModel.printDocument(it, doc) }

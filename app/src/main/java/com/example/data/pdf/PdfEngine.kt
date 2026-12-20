@@ -587,6 +587,30 @@ class PdfEngine(private val context: Context) {
         target to pages
     }
 
+    /**
+     * Replaces text in place. The font size, baseline and position of the original
+     * run are kept, so the page layout does not shift.
+     */
+    suspend fun replaceText(
+        sourceFile: File,
+        find: String,
+        replace: String,
+        outputTitle: String
+    ): Pair<File, Int> = withContext(Dispatchers.IO) {
+        val target = createTargetFile(outputTitle)
+        val result = try {
+            PdfTextEditor.replaceAll(sourceFile, target, find, replace)
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+        if (result.replacements == 0) {
+            target.delete()
+            error("\"$find\" was not found. Scanned pages need OCR before their text can be edited.")
+        }
+        target to result.pages
+    }
+
     suspend fun exportAnnotatedPdf(
         sourceFile: File,
         annotations: List<AnnotationEntity>,

@@ -190,6 +190,27 @@ class FolioRepository(
         return entity.copy(id = documentDao.insert(entity))
     }
 
+    suspend fun replaceTextInDocument(
+        source: PdfDocumentEntity,
+        find: String,
+        replace: String,
+        outputTitle: String
+    ): PdfDocumentEntity {
+        val (file, pageCount) = pdfEngine.replaceText(File(source.filePath), find, replace, outputTitle)
+        val now = System.currentTimeMillis()
+        val entity = PdfDocumentEntity(
+            title = file.nameWithoutExtension,
+            filePath = file.absolutePath,
+            pageCount = pageCount,
+            fileSizeBytes = file.length(),
+            source = DocumentSource.EXPORTED.name,
+            folderName = "Edited",
+            lastOpenedAt = now,
+            createdAt = now
+        )
+        return entity.copy(id = documentDao.insert(entity))
+    }
+
     suspend fun exportAnnotatedDocument(source: PdfDocumentEntity): PdfDocumentEntity {
         val annotations = annotationDao.getForDocument(source.id)
         val allSigs = signatureDao.observeAll().first()
