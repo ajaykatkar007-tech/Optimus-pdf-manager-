@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.Typeface
 import androidx.core.graphics.createBitmap
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -325,7 +327,11 @@ object PdfTextEditor {
 
                             if (!needsUnicodeBitmap) {
                                 writeRichVectorBlock(doc, cs, page, box, pageW, pageH, block, styledLines)
-                            } else {
+                            } else if (!writeRichUnicodeVectorBlock(
+                                    cs, box, pageW, pageH, block, styledLines
+                                )
+                            ) {
+                                // Nothing could be outlined: fall back to the bitmap.
                                 writeRichUnicodeBitmapBlock(doc, cs, box, pageW, pageH, block, styledLines)
                             }
                         }
@@ -407,7 +413,9 @@ object PdfTextEditor {
                 if (sp.text.isEmpty()) return@forEach
                 val font = resolveFontForSpan(page, sp)
                 if (!canEncodeWithFont(font, sp.text)) {
-                    writeRichUnicodeBitmapBlock(doc, cs, box, pageW, pageH, block, listOf(listOf(sp)))
+                    if (!writeRichUnicodeVectorBlock(cs, box, pageW, pageH, block, listOf(listOf(sp)))) {
+                        writeRichUnicodeBitmapBlock(doc, cs, box, pageW, pageH, block, listOf(listOf(sp)))
+                    }
                     return@forEach
                 }
                 val fg = sp.textColorArgb.toInt()
@@ -419,6 +427,120 @@ object PdfTextEditor {
                 cs.endText()
                 cursorX += sw
             }
+        }
+    }
+
+    /**
+     * Draws the shaped text as vector outlines instead of a bitmap, so the edited
+     * line stays as sharp as the original at any zoom level. Returns false when
+     * there is nothing to draw, and the caller falls back to the bitmap.
+     */
+    private fun writeRichUnicodeVectorBlock(
+        cs: PDPageContentStream,
+        box: PDRectangle,
+        pageW: Float,
+        pageH: Float,
+        block: EditableTextBlock,
+        styledLines: List<List<StyledSpan>>
+    ): Boolean {
+        val pxPerPt = 4f
+        val baseLineStepPt = block.lineStepPt.coerceAtLeast(block.fontSizePt * 1.25f)
+        val boxLeftX = box.lowerLeftX + block.normX * pageW
+        val boxWidthPt = (block.normWidth * pageW).coerceAtLeast(block.fontSizePt * 2f)
+        val firstBaselineTopPt = if (block.isNewBlock) {
+            block.normY * pageH + block.fontSizePt * 0.85f
+        } else {
+            block.originalLines.firstOrNull()?.baselineNormY?.times(pageH)
+                ?: (block.baselineNormY * pageH)
+        }
+
+        var baselineTop = firstBaselineTopPt
+        var drawn = false
+
+        styledLines.forEachIndexed { lineIdx, spans ->
+            val origLine = block.originalLines.getOrNull(lineIdx)
+            if (origLine != null && !block.isNewBlock && !block.hasExplicitSizeOverride) {
+                baselineTop = origLine.baselineNormY * pageH
+            } else if (lineIdx > 0) {
+                val maxLineFont = spans.maxOfOrNull { it.fontSizePt } ?: block.fontSizePt
+                baselineTop += max(baseLineStepPt, maxLineFont * 1.2f)
+            }
+
+            val widthsPx = spans.map { sp -> makePaint(sp, pxPerPt).measureText(sp.text) }
+            val totalWidthPt = widthsPx.sum() / pxPerPt
+            var cursorX = when (block.alignment) {
+                TextAlignMode.LEFT -> boxLeftX
+                TextAlignMode.CENTER -> boxLeftX + (boxWidthPt - totalWidthPt) / 2f
+                TextAlignMode.RIGHT -> boxLeftX + boxWidthPt - totalWidthPt
+            }.coerceIn(box.lowerLeftX, (box.lowerLeftX + pageW - 4f).coerceAtLeast(box.lowerLeftX))
+
+            val baselineY = (box.lowerLeftY + pageH) - baselineTop
+
+            spans.forEachIndexed { spanIdx, span ->
+                if (span.text.isNotEmpty()) {
+                    val paint = makePaint(span, pxPerPt)
+                    val outline = Path()
+                    paint.getTextPath(span.text, 0, span.text.length, 0f, 0f, outline)
+                    if (!outline.isEmpty) {
+                        emitOutline(cs, outline, cursorX, baselineY, pxPerPt, span.textColorArgb.toInt())
+                        drawn = true
+                    }
+                }
+                cursorX += widthsPx[spanIdx] / pxPerPt
+            }
+        }
+        return drawn
+    }
+
+    /**
+     * Walks the glyph outline and writes it into the page as filled vector paths.
+     * One fill for the whole string keeps the counters (the hole in "o") open.
+     */
+    private fun emitOutline(
+        cs: PDPageContentStream,
+        outline: Path,
+        originX: Float,
+        baselineY: Float,
+        pxPerPt: Float,
+        colorArgb: Int
+    ) {
+        val fill = Color.red(colorArgb) / 255f
+        val green = Color.green(colorArgb) / 255f
+        val blue = Color.blue(colorArgb) / 255f
+        val measure = PathMeasure(outline, false)
+        val position = FloatArray(2)
+        var wrote = false
+        var contour = true
+
+        while (contour) {
+            val length = measure.length
+            if (length > 0f) {
+                val step = (0.9f).coerceAtLeast(length / 600f)
+                var distance = 0f
+                while (distance <= length) {
+                    if (measure.getPosTan(distance, position, null)) {
+                        val x = originX + position[0] / pxPerPt
+                        val y = baselineY - position[1] / pxPerPt
+                        if (!wrote || distance == 0f) {
+                            cs.moveTo(x, y)
+                            wrote = true
+                        } else {
+                            cs.lineTo(x, y)
+                        }
+                    }
+                    distance += step
+                }
+                // Close the contour so the fill is correct.
+                if (measure.getPosTan(0f, position, null)) {
+                    cs.lineTo(originX + position[0] / pxPerPt, baselineY - position[1] / pxPerPt)
+                }
+            }
+            contour = measure.nextContour()
+        }
+
+        if (wrote) {
+            cs.setNonStrokingColor(fill, green, blue)
+            cs.fill()
         }
     }
 
