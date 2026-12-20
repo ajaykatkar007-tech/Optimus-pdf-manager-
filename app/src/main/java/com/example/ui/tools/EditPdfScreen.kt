@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -461,6 +462,34 @@ fun EditPdfScreen(
                         }
                         .shadow(8.dp, RoundedCornerShape(2.dp))
                         .background(Color.White)
+                        .pointerInput(currentBlocks) {
+                            // Fallback: a tap that misses every box (gaps between lines,
+                            // thin text, empty margins) selects the nearest block instead
+                            // of doing nothing.
+                            detectTapGestures { pos ->
+                                if (currentBlocks.isEmpty()) return@detectTapGestures
+                                val nx = (pos.x / size.width).coerceIn(0f, 1f)
+                                val ny = (pos.y / size.height).coerceIn(0f, 1f)
+                                val nearest = currentBlocks.minByOrNull { b ->
+                                    val dx = when {
+                                        nx < b.normX -> b.normX - nx
+                                        nx > b.normX + b.normWidth -> nx - (b.normX + b.normWidth)
+                                        else -> 0f
+                                    }
+                                    val dy = when {
+                                        ny < b.normY -> b.normY - ny
+                                        ny > b.normY + b.normHeight -> ny - (b.normY + b.normHeight)
+                                        else -> 0f
+                                    }
+                                    dx * dx + dy * dy
+                                }
+                                if (nearest != null && nearest.id != selectedBlockId) {
+                                    pushHistoryForCurrentPage()
+                                    selectedBlockId = nearest.id
+                                    showColorStrip = false
+                                }
+                            }
+                        }
                 ) {
                     val canvasW = maxWidth
                     val canvasH = maxHeight
@@ -485,24 +514,19 @@ fun EditPdfScreen(
 
                         val bx = (canvasW.value * block.normX).dp
                         val by = (canvasH.value * block.normY).dp
-                        val bw = (canvasW.value * block.normWidth).dp.coerceAtLeast(30.dp)
-                        val bh = (canvasH.value * block.normHeight).dp.coerceAtLeast(16.dp)
-                        val expandW = ((canvasW - bx - 4.dp).coerceAtLeast(bw))
+                        // Exactly the size of the text run. The old minimums (30dp x 16dp)
+                        // made neighbouring boxes overlap, so a tap landed on whichever
+                        // box happened to be drawn last instead of the one under the finger.
+                        val bw = (canvasW.value * block.normWidth).dp.coerceAtLeast(4.dp)
+                        val bh = (canvasH.value * block.normHeight).dp.coerceAtLeast(6.dp)
 
-                        val effectiveWidth = if (isSelected || (isMod && !block.isDeleted)) {
-                            // Keep inside natural column/page width without stretching across neighbors
-                            val maxAllow = (bw + 16.dp).coerceAtMost(expandW)
-                            maxAllow
-                        } else bw
+                        val effectiveWidth = if (isSelected) (bw + 10.dp) else bw
+                        val effectiveHeight = if (isSelected) (bh + 4.dp) else bh
 
                         Box(
                             modifier = Modifier
                                 .offset { IntOffset(bx.roundToPx(), by.roundToPx()) }
-                                .widthIn(min = bw, max = expandW)
-                                .size(
-                                    width = effectiveWidth,
-                                    height = if (isSelected) (bh + 6.dp).coerceAtLeast(24.dp) else bh
-                                )
+                                .size(width = effectiveWidth, height = effectiveHeight)
                                 .drawBehind {
                                     // Cover original pixels seamlessly when selected OR edited
                                     if ((isMod || isSelected) && !block.isNewBlock) {
