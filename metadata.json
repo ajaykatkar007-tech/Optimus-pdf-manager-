@@ -1,0 +1,6 @@
+{
+  "name": "Folio PDF",
+  "description": "Fast, polished PDF reader, annotator, signer, scanner, and document organizer for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
