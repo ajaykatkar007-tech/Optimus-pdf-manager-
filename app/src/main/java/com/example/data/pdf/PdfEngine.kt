@@ -39,10 +39,13 @@ import com.example.data.model.PaperStyle
 import com.example.data.model.ScanFilter
 import com.example.data.model.SignatureEntity
 import com.example.util.Formatters
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -538,6 +541,74 @@ class PdfEngine(private val context: Context) {
     }
 
     suspend fun compressPdf(
+        sourceFile: File,
+        jpegQuality: Int,
+        scaleFactor: Float,
+        outputTitle: String
+    ): Pair<File, Int> = withContext(Dispatchers.IO) {
+        val target = createTargetFile(outputTitle)
+        // Shrink the pictures and leave the text alone.
+        val lossless = try {
+            compressLossless(sourceFile, jpegQuality, scaleFactor, target)
+        } catch (e: Exception) {
+            null
+        }
+        if (lossless != null && lossless > 0) {
+            target to lossless
+        } else {
+            // Fallback: render the pages. This loses the text, so it is only used
+            // when the file cannot be rewritten.
+            target.delete()
+            compressPdfRasterised(sourceFile, jpegQuality, scaleFactor, outputTitle)
+        }
+    }
+
+    /**
+     * Re-encodes the embedded images and saves the file again. Text, vectors and
+     * the page structure stay exactly as they are, so the result is still a real
+     * document and not a picture of one.
+     */
+    private fun compressLossless(
+        sourceFile: File,
+        jpegQuality: Int,
+        scaleFactor: Float,
+        target: File
+    ): Int? {
+        val quality = jpegQuality.coerceIn(25, 95) / 100f
+        val downsample = scaleFactor.coerceIn(0.35f, 1f)
+        PDDocument.load(sourceFile).use { doc ->
+            for (pageIndex in 0 until doc.numberOfPages) {
+                val page = doc.getPage(pageIndex)
+                val resources = page.resources ?: continue
+                for (name in resources.xObjectNames.toList()) {
+                    val image = runCatching { resources.getXObject(name) }
+                        .getOrNull() as? PDImageXObject ?: continue
+                    // JPEG has no alpha channel, so leave masked images untouched.
+                    if (image.isStencil) continue
+                    if (image.cosObject.getCOSName(COSName.SMASK) != null) continue
+                    val bitmap = runCatching { image.image }.getOrNull() ?: continue
+                    if (bitmap.width < 64 || bitmap.height < 64) continue
+
+                    val width = (bitmap.width * downsample).roundToInt().coerceAtLeast(32)
+                    val height = (bitmap.height * downsample).roundToInt().coerceAtLeast(32)
+                    val scaled = if (width == bitmap.width && height == bitmap.height) {
+                        bitmap
+                    } else {
+                        Bitmap.createScaledBitmap(bitmap, width, height, true)
+                    }
+                    val replacement = runCatching {
+                        JPEGFactory.createFromImage(doc, scaled, quality)
+                    }.getOrNull()
+                    if (scaled !== bitmap) scaled.recycle()
+                    if (replacement != null) resources.put(name, replacement)
+                }
+            }
+            doc.save(target)
+            return doc.numberOfPages
+        }
+    }
+
+    private suspend fun compressPdfRasterised(
         sourceFile: File,
         jpegQuality: Int,
         scaleFactor: Float,
