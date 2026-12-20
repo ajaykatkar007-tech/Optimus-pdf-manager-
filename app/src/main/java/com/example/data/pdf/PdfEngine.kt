@@ -598,17 +598,26 @@ class PdfEngine(private val context: Context) {
         outputTitle: String
     ): Pair<File, Int> = withContext(Dispatchers.IO) {
         val target = createTargetFile(outputTitle)
-        val result = try {
-            PdfTextEditor.replaceAll(sourceFile, target, find, replace)
-        } catch (e: Exception) {
-            target.delete()
-            throw e
+        val pageCount = getPageCount(sourceFile)
+        var replacements = 0
+        val editsByPage = LinkedHashMap<Int, List<EditableTextBlock>>()
+
+        for (page in 0 until pageCount) {
+            val blocks = PdfTextEditor.extractEditableBlocks(sourceFile, page, this@PdfEngine)
+            val changed = blocks.mapNotNull { block ->
+                if (!block.originalText.contains(find)) return@mapNotNull null
+                replacements += block.originalText.split(find).size - 1
+                block.copy(editedText = block.originalText.replace(find, replace))
+            }
+            if (changed.isNotEmpty()) editsByPage[page] = changed
         }
-        if (result.replacements == 0) {
-            target.delete()
+
+        if (replacements == 0) {
             error("\"$find\" was not found. Scanned pages need OCR before their text can be edited.")
         }
-        target to result.pages
+
+        PdfTextEditor.applyTextEdits(sourceFile, editsByPage, target, false)
+        target to pageCount
     }
 
     suspend fun exportAnnotatedPdf(
