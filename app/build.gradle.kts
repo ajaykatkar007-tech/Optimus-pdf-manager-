@@ -169,3 +169,14 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+// Name the APK something a person can recognise instead of app-debug.apk.
+androidComponents {
+  onVariants { variant ->
+    variant.outputs.forEach { output ->
+      output.outputFileName.set(
+        "Optimus-PDF-Manager-${variant.versionName}-${variant.buildType}.apk"
+      )
+    }
+  }
+}
