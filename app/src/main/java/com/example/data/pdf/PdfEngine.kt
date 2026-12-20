@@ -40,6 +40,9 @@ import com.example.data.model.ScanFilter
 import com.example.data.model.SignatureEntity
 import com.example.util.Formatters
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -621,6 +624,172 @@ class PdfEngine(private val context: Context) {
     }
 
     suspend fun exportAnnotatedPdf(
+        sourceFile: File,
+        annotations: List<AnnotationEntity>,
+        signatures: List<SignatureEntity>,
+        outputTitle: String
+    ): Pair<File, Int> = withContext(Dispatchers.IO) {
+        val target = createTargetFile(outputTitle)
+        // Draw on the real pages so the text of the document survives.
+        val lossless = try {
+            exportAnnotatedLossless(sourceFile, annotations, signatures, target)
+        } catch (e: Exception) {
+            null
+        }
+        if (lossless != null && lossless > 0) {
+            target to lossless
+        } else {
+            // Fallback for files PDFBox cannot handle: render the pages instead.
+            target.delete()
+            exportAnnotatedPdfRasterised(sourceFile, annotations, signatures, outputTitle)
+        }
+    }
+
+    /**
+     * Writes the annotations into the existing page content streams, so the text
+     * stays selectable and the file stays small.
+     */
+    private fun exportAnnotatedLossless(
+        sourceFile: File,
+        annotations: List<AnnotationEntity>,
+        signatures: List<SignatureEntity>,
+        target: File
+    ): Int? {
+        val signaturesById = signatures.associateBy { it.id }
+        val byPage = annotations.groupBy { it.pageIndex }
+        PDDocument.load(sourceFile).use { doc ->
+            for (index in 0 until doc.numberOfPages) {
+                val pageAnnotations = byPage[index].orEmpty()
+                if (pageAnnotations.isEmpty()) continue
+                val page = doc.getPage(index)
+                val box = page.cropBox ?: page.mediaBox
+                PDPageContentStream(
+                    doc,
+                    page,
+                    PDPageContentStream.AppendMode.APPEND,
+                    true,
+                    true
+                ).use { stream ->
+                    pageAnnotations.forEach { annotation ->
+                        drawAnnotationOnPage(stream, box, annotation, signaturesById)
+                    }
+                }
+            }
+            doc.save(target)
+            return doc.numberOfPages
+        }
+    }
+
+    private fun drawAnnotationOnPage(
+        stream: PDPageContentStream,
+        box: PDRectangle,
+        annotation: AnnotationEntity,
+        signaturesById: Map<Long, SignatureEntity>
+    ) {
+        val type = runCatching { AnnotationType.valueOf(annotation.type) }.getOrNull() ?: return
+        val pageW = box.width.coerceAtLeast(1f)
+        val pageH = box.height.coerceAtLeast(1f)
+        val left = box.lowerLeftX
+        val bottom = box.lowerLeftY
+        val color = annotation.colorArgb.toInt()
+        val red = Color.red(color) / 255f
+        val green = Color.green(color) / 255f
+        val blue = Color.blue(color) / 255f
+
+        fun px(normalized: Float) = left + normalized * pageW
+        // Annotation coordinates are top-down; PDF draws from the bottom-left.
+        fun py(normalized: Float) = bottom + (1f - normalized) * pageH
+
+        when (type) {
+            AnnotationType.HIGHLIGHT, AnnotationType.UNDERLINE, AnnotationType.FREEHAND -> {
+                val points = Formatters.decodePoints(annotation.pointsJson)
+                if (points.size < 2) return
+                stream.setStrokingColor(red, green, blue)
+                stream.setLineWidth((annotation.strokeWidth * pageW).coerceAtLeast(1.5f))
+                stream.moveTo(px(points.first().x), py(points.first().y))
+                for (i in 1 until points.size) {
+                    stream.lineTo(px(points[i].x), py(points[i].y))
+                }
+                stream.stroke()
+            }
+
+            AnnotationType.TEXT -> {
+                val size = (annotation.height * pageH).coerceIn(10f, 36f)
+                stream.setNonStrokingColor(red, green, blue)
+                var lineTop = annotation.y
+                annotation.textContent.split("\n").forEach { line ->
+                    if (line.isNotEmpty() &&
+                        runCatching { PDType1Font.HELVETICA.encode(line) }.isSuccess
+                    ) {
+                        stream.beginText()
+                        stream.setFont(PDType1Font.HELVETICA, size)
+                        stream.newLineAtOffset(px(annotation.x), py(lineTop) - size)
+                        stream.showText(line)
+                        stream.endText()
+                    }
+                    lineTop += (size * 1.25f) / pageH
+                }
+            }
+
+            AnnotationType.NOTE -> {
+                val cx = px(annotation.x)
+                val cy = py(annotation.y)
+                stream.setNonStrokingColor(0.99f, 0.88f, 0.28f)
+                stream.addRect(cx - 11f, cy - 11f, 22f, 22f)
+                stream.fill()
+                stream.setStrokingColor(0.79f, 0.54f, 0.02f)
+                stream.setLineWidth(1.2f)
+                stream.addRect(cx - 11f, cy - 11f, 22f, 22f)
+                stream.stroke()
+            }
+
+            AnnotationType.SIGNATURE -> {
+                val boxLeft = px(annotation.x)
+                val boxTop = py(annotation.y)
+                val boxW = (annotation.width * pageW).coerceAtLeast(80f)
+                val boxH = (annotation.height * pageH).coerceAtLeast(36f)
+                val signature = annotation.textContent.toLongOrNull()?.let { signaturesById[it] }
+
+                if (signature != null && signature.isTyped) {
+                    val sigColor = signature.colorArgb.toInt()
+                    stream.setNonStrokingColor(
+                        Color.red(sigColor) / 255f,
+                        Color.green(sigColor) / 255f,
+                        Color.blue(sigColor) / 255f
+                    )
+                    runCatching {
+                        stream.setFont(PDType1Font.HELVETICA_OBLIQUE, boxH * 0.72f)
+                        stream.beginText()
+                        stream.newLineAtOffset(boxLeft + 4f, boxTop - boxH * 0.72f)
+                        stream.showText(signature.typedText)
+                        stream.endText()
+                    }
+                } else {
+                    val strokes = Formatters.decodeStrokes(
+                        annotation.pointsJson.ifBlank { signature?.strokesJson ?: "[]" }
+                    )
+                    val sigColor = signature?.colorArgb?.toInt() ?: color
+                    stream.setStrokingColor(
+                        Color.red(sigColor) / 255f,
+                        Color.green(sigColor) / 255f,
+                        Color.blue(sigColor) / 255f
+                    )
+                    stream.setLineWidth(2.2f)
+                    strokes.forEach { stroke ->
+                        if (stroke.size >= 2) {
+                            stream.moveTo(boxLeft + stroke.first().x * boxW, boxTop - stroke.first().y * boxH)
+                            for (i in 1 until stroke.size) {
+                                stream.lineTo(boxLeft + stroke[i].x * boxW, boxTop - stroke[i].y * boxH)
+                            }
+                            stream.stroke()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun exportAnnotatedPdfRasterised(
         sourceFile: File,
         annotations: List<AnnotationEntity>,
         signatures: List<SignatureEntity>,
