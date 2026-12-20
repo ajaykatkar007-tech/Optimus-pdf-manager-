@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Folio PDF"
+rootProject.name = "Optimus PDF Manager"
 
 include(":app")

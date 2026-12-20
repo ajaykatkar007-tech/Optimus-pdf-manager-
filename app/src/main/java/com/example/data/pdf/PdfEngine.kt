@@ -39,6 +39,7 @@ import com.example.data.model.PaperStyle
 import com.example.data.model.ScanFilter
 import com.example.data.model.SignatureEntity
 import com.example.util.Formatters
+import com.tom_roush.pdfbox.pdmodel.PDDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -329,7 +330,49 @@ class PdfEngine(private val context: Context) {
     suspend fun mergePdfs(files: List<File>, outputTitle: String): Pair<File, Int> =
         withContext(Dispatchers.IO) {
             require(files.size >= 2) { "Select at least two PDF files to combine." }
+            val existing = files.filter { it.exists() }
+            require(existing.isNotEmpty()) { "No readable pages found to combine." }
+
             val target = createTargetFile(outputTitle.ifBlank { "Merged PDF" })
+            val lossless = try {
+                mergeLossless(existing, target)
+            } catch (e: Exception) {
+                null
+            }
+            if (lossless != null && lossless > 0) {
+                target to lossless
+            } else {
+                // Encrypted or damaged source: fall back to rendering the pages.
+                mergePdfsRasterised(existing, target)
+            }
+        }
+
+    /**
+     * Copies the pages as they are, so the text stays selectable, searchable and
+     * the output file stays small. Returns the page count, or null if nothing
+     * could be imported.
+     */
+    private fun mergeLossless(files: List<File>, target: File): Int? {
+        val output = PDDocument()
+        try {
+            files.forEach { src ->
+                PDDocument.load(src).use { doc ->
+                    for (page in doc.pages) output.importPage(page)
+                }
+            }
+            if (output.numberOfPages == 0) return null
+            output.save(target)
+            return output.numberOfPages
+        } finally {
+            output.close()
+        }
+    }
+
+    private suspend fun mergePdfsRasterised(
+        files: List<File>,
+        target: File
+    ): Pair<File, Int> =
+        withContext(Dispatchers.IO) {
             val pdf = PdfDocument()
             var outPageNumber = 0
 
@@ -383,6 +426,53 @@ class PdfEngine(private val context: Context) {
     ): Pair<File, Int> = withContext(Dispatchers.IO) {
         require(operations.isNotEmpty()) { "Keep at least one page." }
         val target = createTargetFile(outputTitle)
+        val lossless = try {
+            organizeLossless(sourceFile, operations, target)
+        } catch (e: Exception) {
+            null
+        }
+        if (lossless != null && lossless > 0) {
+            target to lossless
+        } else {
+            // Encrypted or damaged source: fall back to rendering the pages.
+            organizePdfRasterised(sourceFile, operations, target)
+        }
+    }
+
+    /**
+     * Rebuilds the page order and rotation without rasterising, so the text of
+     * every kept page survives untouched.
+     */
+    private fun organizeLossless(
+        sourceFile: File,
+        operations: List<PageOperation>,
+        target: File
+    ): Int? {
+        PDDocument.load(sourceFile).use { source ->
+            val output = PDDocument()
+            try {
+                var count = 0
+                for (op in operations) {
+                    if (op.sourcePageIndex !in 0 until source.numberOfPages) continue
+                    val page = output.importPage(source.getPage(op.sourcePageIndex))
+                    val rotation = ((op.rotationDegrees % 360) + 360) % 360
+                    if (rotation != 0) page.rotation = (page.rotation + rotation) % 360
+                    count++
+                }
+                if (count == 0) return null
+                output.save(target)
+                return count
+            } finally {
+                output.close()
+            }
+        }
+    }
+
+    private suspend fun organizePdfRasterised(
+        sourceFile: File,
+        operations: List<PageOperation>,
+        target: File
+    ): Pair<File, Int> = withContext(Dispatchers.IO) {
         val pdf = PdfDocument()
         var outIndex = 0
 
