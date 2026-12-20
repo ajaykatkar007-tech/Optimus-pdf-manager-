@@ -532,19 +532,23 @@ fun EditPdfScreen(
                                     if ((isMod || isSelected) && !block.isNewBlock) {
                                         drawRect(color = Color(block.backgroundColorArgb.toInt()))
                                     }
-                                    val strokeColor = when {
-                                        isSelected -> EditorialBlue
-                                        block.isDeleted -> CrimsonPrimary
-                                        isMod -> Color(0xFF0E8A4F)
-                                        else -> AcrobatBorderMuted
-                                    }
-                                    drawRect(
-                                        color = strokeColor,
-                                        style = Stroke(
-                                            width = if (isSelected) 2.2f else 1.25f,
-                                            pathEffect = if (isSelected || isMod) null else dashEffect
+                                    // Acrobat-style: the page stays clean until you tap a line.
+                                    // Drawing every detected block turned the page into a grid
+                                    // of boxes and made it hard to see the text at all.
+                                    if (isSelected || isMod || block.isDeleted) {
+                                        val strokeColor = when {
+                                            isSelected -> EditorialBlue
+                                            block.isDeleted -> CrimsonPrimary
+                                            else -> Color(0xFF0E8A4F)
+                                        }
+                                        drawRect(
+                                            color = strokeColor,
+                                            style = Stroke(
+                                                width = if (isSelected) 2.2f else 1.25f,
+                                                pathEffect = if (isSelected) null else dashEffect
+                                            )
                                         )
-                                    )
+                                    }
                                     // Tiny crisp Acrobat selection corner handles when active
                                     if (isSelected) {
                                         val hs = 5f
