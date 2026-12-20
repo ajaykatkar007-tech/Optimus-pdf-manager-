@@ -30,6 +30,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class FolioRepository(
     private val context: Context,
@@ -342,6 +345,18 @@ class FolioRepository(
         newCopyTitle: String = "${source.title} (Edited)"
     ): PdfDocumentEntity {
         val srcFile = File(source.filePath)
+        // Overwriting the original cannot be undone, so keep a copy the user can
+        // open again if an edit turns out wrong.
+        val backupFile = if (overwriteOriginal && srcFile.exists()) {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val backup = File(
+                srcFile.parentFile,
+                "${srcFile.nameWithoutExtension} (backup $stamp).pdf"
+            )
+            runCatching { srcFile.copyTo(backup, overwrite = false) }.getOrNull()
+        } else {
+            null
+        }
         val targetFile = if (overwriteOriginal) srcFile else pdfEngine.createTargetFile(newCopyTitle)
         val (savedFile, pageCount) = com.example.data.pdf.PdfTextEditor.applyTextEdits(
             sourceFile = srcFile,
@@ -358,6 +373,19 @@ class FolioRepository(
                 lastOpenedAt = now
             )
             documentDao.update(updated)
+            if (backupFile != null && backupFile.exists()) {
+                val backup = PdfDocumentEntity(
+                    title = backupFile.nameWithoutExtension,
+                    filePath = backupFile.absolutePath,
+                    pageCount = pageCount,
+                    fileSizeBytes = backupFile.length(),
+                    source = DocumentSource.EXPORTED.name,
+                    folderName = "Backups",
+                    lastOpenedAt = now,
+                    createdAt = now
+                )
+                documentDao.insert(backup)
+            }
             updated
         } else {
             val entity = PdfDocumentEntity(
