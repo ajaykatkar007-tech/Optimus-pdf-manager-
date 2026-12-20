@@ -63,6 +63,7 @@ fun DocumentActionsSheet(
     pdfEngine: PdfEngine,
     onDismiss: () -> Unit,
     onToggleStar: () -> Unit,
+    onEditPdfText: () -> Unit,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onPrint: () -> Unit,
@@ -123,6 +124,13 @@ fun DocumentActionsSheet(
                 label = if (doc.isStarred) "Remove from Starred" else "Add to Starred",
                 onClick = { onToggleStar(); onDismiss() }
             )
+            SheetActionItem(
+                icon = Icons.Filled.DriveFileRenameOutline,
+                iconTint = MaterialTheme.colorScheme.secondary,
+                label = "Edit PDF text & fonts"
+            ) {
+                onDismiss(); onEditPdfText()
+            }
             SheetActionItem(Icons.Filled.Share, MaterialTheme.colorScheme.onSurfaceVariant, "Share PDF") {
                 onDismiss(); onShare()
             }

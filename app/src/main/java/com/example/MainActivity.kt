@@ -106,6 +106,7 @@ import com.example.ui.theme.ToolEmerald
 import com.example.ui.tools.CompressPdfDialog
 import com.example.ui.tools.CreateNotePdfDialog
 import com.example.ui.tools.CreateSignatureDialog
+import com.example.ui.tools.EditPdfScreen
 import com.example.ui.tools.ImagesToPdfDialog
 import com.example.ui.tools.MergePdfsDialog
 import com.example.ui.tools.OrganizePagesScreen
@@ -225,6 +226,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class PendingDocAction(val dialogTitle: String) {
+    EDIT_PDF("Select PDF to Edit Text"),
     FILL_SIGN("Select PDF to Fill & Sign"),
     ANNOTATE("Select PDF to Annotate"),
     ORGANIZE("Select PDF to Organize"),
@@ -281,6 +283,8 @@ private fun FolioPdfAppRoot(
     var viewerStartEdit by remember { mutableStateOf(false) }
     var viewerStartSign by remember { mutableStateOf(false) }
     var organizeCameFromViewer by remember { mutableStateOf(false) }
+    var editPdfCameFromViewer by remember { mutableStateOf(false) }
+    var editPdfInitialPage by remember { mutableStateOf(0) }
 
     val startScanFlow = {
         fabExpanded = false
@@ -323,6 +327,11 @@ private fun FolioPdfAppRoot(
                         onDeleteAnnotation = { annId -> viewModel.deleteAnnotation(doc.id, annId) },
                         onRestoreAnnotation = { viewModel.restoreAnnotation(it) },
                         onOpenCreateSignature = { showCreateSignatureDialog = true },
+                        onOpenEditPdf = { pageIdx ->
+                            editPdfCameFromViewer = true
+                            editPdfInitialPage = pageIdx
+                            viewModel.openEditPdfScreen(doc.id)
+                        },
                         onOpenOrganize = {
                             organizeCameFromViewer = true
                             viewModel.openOrganizeScreen(doc.id)
@@ -330,6 +339,31 @@ private fun FolioPdfAppRoot(
                         onExportAnnotated = { viewModel.exportAnnotatedDocument(doc) },
                         onShare = { viewModel.shareDocument(context, doc) },
                         onPrint = { activity -> viewModel.printDocument(activity, doc) }
+                    )
+                }
+            }
+
+            is ActiveScreen.EditPdf -> {
+                val doc = currentDoc
+                if (doc != null && doc.id == screen.documentId) {
+                    EditPdfScreen(
+                        doc = doc,
+                        pdfEngine = viewModel.repository.pdfEngine,
+                        initialPage = editPdfInitialPage,
+                        onBack = { viewModel.backFromEditPdfToViewerOrMain(doc.id, editPdfCameFromViewer) },
+                        onSwitchToAnnotate = {
+                            viewerStartSign = false
+                            viewerStartEdit = true
+                            viewModel.openDocument(doc.id)
+                        },
+                        onSwitchToSign = {
+                            viewerStartEdit = false
+                            viewerStartSign = true
+                            viewModel.openDocument(doc.id)
+                        },
+                        onSave = { editsByPage, overwrite, copyTitle ->
+                            viewModel.savePdfTextEdits(doc, editsByPage, overwrite, copyTitle)
+                        }
                     )
                 }
             }
@@ -506,6 +540,7 @@ private fun FolioPdfAppRoot(
                                     onCreateNotePdf = { showCreateNoteDialog = true },
                                     onOpenPdfFile = onPickPdf,
                                     onFillAndSign = { pendingDocAction = PendingDocAction.FILL_SIGN },
+                                    onEditPdfText = { pendingDocAction = PendingDocAction.EDIT_PDF },
                                     onManageSignatures = { viewModel.openSignaturesScreen() },
                                     onAnnotatePdf = { pendingDocAction = PendingDocAction.ANNOTATE },
                                     onMergePdfs = { showMergeDialog = true },
@@ -587,6 +622,11 @@ private fun FolioPdfAppRoot(
                 pdfEngine = viewModel.repository.pdfEngine,
                 onDismiss = { sheetDoc = null },
                 onToggleStar = { viewModel.toggleStar(doc) },
+                onEditPdfText = {
+                    editPdfCameFromViewer = false
+                    editPdfInitialPage = doc.lastOpenedPage
+                    viewModel.openEditPdfScreen(doc.id)
+                },
                 onRename = { renameDoc = doc },
                 onShare = { viewModel.shareDocument(context, doc) },
                 onPrint = { (context as? Activity)?.let { viewModel.printDocument(it, doc) } },
@@ -695,6 +735,11 @@ private fun FolioPdfAppRoot(
                 onSelect = { doc ->
                     pendingDocAction = null
                     when (action) {
+                        PendingDocAction.EDIT_PDF -> {
+                            editPdfCameFromViewer = false
+                            editPdfInitialPage = doc.lastOpenedPage
+                            viewModel.openEditPdfScreen(doc.id)
+                        }
                         PendingDocAction.FILL_SIGN -> {
                             viewerStartEdit = false
                             viewerStartSign = true

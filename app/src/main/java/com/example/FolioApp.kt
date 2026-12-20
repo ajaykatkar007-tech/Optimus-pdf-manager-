@@ -13,9 +13,7 @@ class FolioApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Must run before any PDFBox call: it loads the fonts and glyph data
-        // that PDFBox-Android ships as assets.
-        PDFBoxResourceLoader.init(this)
+        PDFBoxResourceLoader.init(applicationContext)
         val db = FolioDatabase.getInstance(this)
         val prefs = UserPreferences(this)
         val pdfEngine = PdfEngine(this)

@@ -48,6 +48,7 @@ sealed class ActiveScreen {
     data object Main : ActiveScreen()
     data class Viewer(val documentId: Long) : ActiveScreen()
     data class Organize(val documentId: Long) : ActiveScreen()
+    data class EditPdf(val documentId: Long) : ActiveScreen()
     data object Signatures : ActiveScreen()
 }
 
@@ -174,6 +175,11 @@ class MainViewModel(val repository: FolioRepository) : ViewModel() {
         _activeScreen.value = ActiveScreen.Organize(docId)
     }
 
+    fun openEditPdfScreen(docId: Long) {
+        _openDocumentId.value = docId
+        _activeScreen.value = ActiveScreen.EditPdf(docId)
+    }
+
     fun openSignaturesScreen() {
         _activeScreen.value = ActiveScreen.Signatures
     }
@@ -192,6 +198,31 @@ class MainViewModel(val repository: FolioRepository) : ViewModel() {
         } else {
             _activeScreen.value = ActiveScreen.Main
             _openDocumentId.value = null
+        }
+    }
+
+    fun backFromEditPdfToViewerOrMain(docId: Long, cameFromViewer: Boolean) {
+        if (cameFromViewer) {
+            _activeScreen.value = ActiveScreen.Viewer(docId)
+        } else {
+            _activeScreen.value = ActiveScreen.Main
+            _openDocumentId.value = null
+        }
+    }
+
+    fun savePdfTextEdits(
+        source: PdfDocumentEntity,
+        editsByPage: Map<Int, List<com.example.data.pdf.EditableTextBlock>>,
+        overwriteOriginal: Boolean,
+        newCopyTitle: String
+    ) {
+        runTask(if (overwriteOriginal) "Saving PDF edits…" else "Saving edited copy…") {
+            val result = repository.saveEditedPdf(source, editsByPage, overwriteOriginal, newCopyTitle)
+            emitInfo(
+                if (overwriteOriginal) "Saved changes to \"${result.title}\""
+                else "Created \"${result.title}\""
+            )
+            openDocument(result.id)
         }
     }
 

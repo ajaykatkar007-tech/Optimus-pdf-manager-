@@ -166,6 +166,7 @@ fun PdfViewerScreen(
     onDeleteAnnotation: (Long) -> Unit,
     onRestoreAnnotation: (AnnotationEntity) -> Unit,
     onOpenCreateSignature: () -> Unit,
+    onOpenEditPdf: (Int) -> Unit,
     onOpenOrganize: () -> Unit,
     onExportAnnotated: () -> Unit,
     onShare: () -> Unit,
@@ -608,6 +609,11 @@ fun PdfViewerScreen(
                                     onClick = { showMoreMenu = false; showThumbnailsSheet = true }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Edit PDF Text & Fonts") },
+                                    leadingIcon = { Icon(Icons.Filled.TextFields, contentDescription = null, tint = EditorialBlue) },
+                                    onClick = { showMoreMenu = false; onOpenEditPdf(currentPage) }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Organize / Rotate Pages") },
                                     leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                                     onClick = { showMoreMenu = false; onOpenOrganize() }
@@ -725,6 +731,16 @@ fun PdfViewerScreen(
                             imageVector = Icons.Filled.ViewModule,
                             contentDescription = stringResource(R.string.content_desc_thumbnails),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { onOpenEditPdf(currentPage) },
+                        modifier = Modifier.testTag("viewer_edit_pdf_text_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TextFields,
+                            contentDescription = "Edit PDF text",
+                            tint = EditorialBlue
                         )
                     }
                     IconButton(

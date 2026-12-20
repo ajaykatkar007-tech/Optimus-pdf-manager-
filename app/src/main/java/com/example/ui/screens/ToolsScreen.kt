@@ -81,6 +81,7 @@ fun ToolsScreen(
     onCreateNotePdf: () -> Unit,
     onOpenPdfFile: () -> Unit,
     onFillAndSign: () -> Unit,
+    onEditPdfText: () -> Unit,
     onManageSignatures: () -> Unit,
     onAnnotatePdf: () -> Unit,
     onMergePdfs: () -> Unit,
@@ -167,9 +168,10 @@ fun ToolsScreen(
             ToolSection(
                 title = stringResource(R.string.section_edit_sign),
                 items = listOf(
+                    ToolTileData("Edit PDF", "Edit text & match fonts", Icons.Filled.EditNote, EditorialBlue, EditorialBlueSoft, "tool_edit_pdf", onEditPdfText),
                     ToolTileData("Fill & Sign", "Stamp signatures on PDF", Icons.Filled.Draw, ToolPurple, ToolPurpleSoft, "tool_fill_sign", onFillAndSign),
                     ToolTileData("Signatures", "Draw & save signatures", Icons.Filled.HistoryEdu, ToolPurple, ToolPurpleSoft, "tool_signatures", onManageSignatures),
-                    ToolTileData("Annotate PDF", "Highlight, ink & comments", Icons.Filled.EditNote, EditorialBlue, EditorialBlueSoft, "tool_annotate", onAnnotatePdf)
+                    ToolTileData("Annotate PDF", "Highlight, ink & comments", Icons.Filled.EditNote, CrimsonPrimary, CrimsonSoft, "tool_annotate", onAnnotatePdf)
                 )
             )
         }

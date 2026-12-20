@@ -324,6 +324,56 @@ class FolioRepository(
         pdfEngine.printPdf(activity, File(doc.filePath), doc.title)
     }
 
+    suspend fun extractEditableTextBlocks(
+        doc: PdfDocumentEntity,
+        pageIndex: Int
+    ): List<com.example.data.pdf.EditableTextBlock> {
+        return com.example.data.pdf.PdfTextEditor.extractEditableBlocks(
+            file = File(doc.filePath),
+            pageIndex = pageIndex,
+            pdfEngine = pdfEngine
+        )
+    }
+
+    suspend fun saveEditedPdf(
+        source: PdfDocumentEntity,
+        editsByPage: Map<Int, List<com.example.data.pdf.EditableTextBlock>>,
+        overwriteOriginal: Boolean,
+        newCopyTitle: String = "${source.title} (Edited)"
+    ): PdfDocumentEntity {
+        val srcFile = File(source.filePath)
+        val targetFile = if (overwriteOriginal) srcFile else pdfEngine.createTargetFile(newCopyTitle)
+        val (savedFile, pageCount) = com.example.data.pdf.PdfTextEditor.applyTextEdits(
+            sourceFile = srcFile,
+            editsByPage = editsByPage,
+            targetFile = targetFile,
+            overwriteSource = overwriteOriginal
+        )
+        pdfEngine.clearCacheForFile(savedFile.absolutePath)
+        val now = System.currentTimeMillis()
+        return if (overwriteOriginal) {
+            val updated = source.copy(
+                pageCount = pageCount,
+                fileSizeBytes = savedFile.length(),
+                lastOpenedAt = now
+            )
+            documentDao.update(updated)
+            updated
+        } else {
+            val entity = PdfDocumentEntity(
+                title = savedFile.nameWithoutExtension,
+                filePath = savedFile.absolutePath,
+                pageCount = pageCount,
+                fileSizeBytes = savedFile.length(),
+                source = DocumentSource.EXPORTED.name,
+                folderName = "Edited",
+                lastOpenedAt = now,
+                createdAt = now
+            )
+            entity.copy(id = documentDao.insert(entity))
+        }
+    }
+
     suspend fun clearThumbCache() = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "thumbs")
         dir.listFiles()?.forEach { it.delete() }
