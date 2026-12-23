@@ -295,18 +295,30 @@ object PdfTextEditor {
                                 val bg = block.backgroundColorArgb.toInt()
                                 cs.setNonStrokingColor(Color.red(bg), Color.green(bg), Color.blue(bg))
 
-                                val padX = 1.0f
-                                val padTop = 0.8f
-                                val padBottom = 1.6f
+                                val padX = 0.4f
+                                val padTop = 0.3f
+                                val padBottom = 0.6f
                                 if (block.originalLines.isNotEmpty() && !block.isDeleted) {
-                                    // Cover tightly around each original line AND inner gap so black table borders remain crisp
-                                    val xLeft = (box.lowerLeftX + block.normX * pageW - padX).coerceAtLeast(box.lowerLeftX)
-                                    val topFromTop = (block.normY * pageH - padTop).coerceAtLeast(0f)
-                                    val boxW = (block.normWidth * pageW + padX * 2f).coerceAtMost(pageW - (xLeft - box.lowerLeftX))
-                                    val boxH = (block.normHeight * pageH + padTop + padBottom).coerceAtLeast(block.fontSizePt * 1.1f)
-                                    val rectPdfY = box.lowerLeftY + pageH - (topFromTop + boxH)
-                                    cs.addRect(xLeft, rectPdfY, boxW.coerceAtLeast(1f), boxH.coerceAtLeast(1f))
-                                    cs.fill()
+                                    // Cover each original line on its OWN rectangle. Covering the
+                                    // whole block at once wiped the vertical rules between the
+                                    // cells of a table row and shifted the numbers.
+                                    block.originalLines.forEach { line ->
+                                        val xLeft = (box.lowerLeftX + line.normX * pageW - padX)
+                                            .coerceAtLeast(box.lowerLeftX)
+                                        val topFromTop = (line.normY * pageH - padTop).coerceAtLeast(0f)
+                                        val lineWidth = (line.normWidth * pageW + padX * 2f)
+                                            .coerceAtMost(pageW - (xLeft - box.lowerLeftX))
+                                        val lineHeight = (line.normHeight * pageH + padTop + padBottom)
+                                            .coerceAtLeast(block.fontSizePt * 1.02f)
+                                        val rectPdfY = box.lowerLeftY + pageH - (topFromTop + lineHeight)
+                                        cs.addRect(
+                                            xLeft,
+                                            rectPdfY,
+                                            lineWidth.coerceAtLeast(1f),
+                                            lineHeight.coerceAtLeast(1f)
+                                        )
+                                        cs.fill()
+                                    }
                                 } else {
                                     val rectX = (box.lowerLeftX + block.normX * pageW - padX).coerceAtLeast(box.lowerLeftX)
                                     val rectTop = (block.normY * pageH - padTop).coerceAtLeast(0f)
