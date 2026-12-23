@@ -528,9 +528,42 @@ fun EditPdfScreen(
                                 .offset { IntOffset(bx.roundToPx(), by.roundToPx()) }
                                 .size(width = effectiveWidth, height = effectiveHeight)
                                 .drawBehind {
-                                    // Cover original pixels seamlessly when selected OR edited
+                                    // Mask each extracted source line independently.
+                                    // A single rectangle for a multi-line block can cover table
+                                    // borders, neighbouring rows, and large blank regions.
                                     if ((isMod || isSelected) && !block.isNewBlock) {
-                                        drawRect(color = Color(block.backgroundColorArgb.toInt()))
+                                        val maskColor = Color(block.backgroundColorArgb.toInt())
+                                        val blockW = block.normWidth.coerceAtLeast(0.001f)
+                                        val blockH = block.normHeight.coerceAtLeast(0.001f)
+                                        val padX = 0.35.dp.toPx()
+                                        val padY = 0.15.dp.toPx()
+
+                                        if (block.originalLines.isNotEmpty()) {
+                                            block.originalLines.forEach { line ->
+                                                val left = ((line.normX - block.normX) / blockW) * size.width
+                                                val top = ((line.normY - block.normY) / blockH) * size.height
+                                                val width = (line.normWidth / blockW) * size.width
+                                                val height = (line.normHeight / blockH) * size.height
+
+                                                val maskLeft = (left - padX).coerceIn(0f, size.width)
+                                                val maskTop = (top - padY).coerceIn(0f, size.height)
+                                                val maskRight = (left + width + padX).coerceIn(maskLeft, size.width)
+                                                val maskBottom = (top + height + padY).coerceIn(maskTop, size.height)
+
+                                                if (maskRight > maskLeft && maskBottom > maskTop) {
+                                                    drawRect(
+                                                        color = maskColor,
+                                                        topLeft = Offset(maskLeft, maskTop),
+                                                        size = androidx.compose.ui.geometry.Size(
+                                                            maskRight - maskLeft,
+                                                            maskBottom - maskTop
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            drawRect(color = maskColor)
+                                        }
                                     }
                                     // Acrobat-style: the page stays clean until you tap a line.
                                     // Drawing every detected block turned the page into a grid
