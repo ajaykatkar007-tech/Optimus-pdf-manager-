@@ -235,7 +235,7 @@ object PdfTextEditor {
                 pageW = box.width.coerceAtLeast(1f)
                 pageH = box.height.coerceAtLeast(1f)
 
-                val stripper = RichLineStripper(pageW, pageH) { line ->
+                val stripper = RichLineStripper(pageW, pageH, sampledBitmap) { line ->
                     rawLines.add(line)
                 }
                 stripper.sortByPosition = true
@@ -760,8 +760,25 @@ object PdfTextEditor {
                     // Check horizontal alignment/column overlap (never merge Sender column with Receiver column!)
                     val leftAligned = abs(cand.normX - groupLeft) * pageW < max(tailFontPt * 2.2f, 24f)
                     val centerAligned = abs(((cand.normX + candRight) - (groupLeft + groupRight)) * 0.5f) * pageW < 26f
-                    val overlapsHorizontally = min(groupRight, candRight) > max(groupLeft, cand.normX) - 0.01f
+                    // Permit only a tiny glyph-bound overlap. The previous 1%-of-page
+                    // tolerance could bridge a narrow table-cell gap and merge columns.
+                    val overlapTolerance = (1.5f / pageW.coerceAtLeast(1f))
+                    val overlapsHorizontally =
+                        min(groupRight, candRight) > max(groupLeft, cand.normX) - overlapTolerance
                     if (!(overlapsHorizontally && (leftAligned || centerAligned))) continue
+
+                    // Never merge neighbouring cells when a rendered vertical table rule
+                    // separates their horizontal envelopes.
+                    val horizontalGap = max(groupLeft, cand.normX) - min(groupRight, candRight)
+                    if (bitmap != null && horizontalGap >= 0f &&
+                        hasVerticalBorderLine(
+                            bitmap,
+                            min(groupRight, candRight),
+                            max(groupLeft, cand.normX),
+                            min(group.minOf { it.normY }, cand.normY),
+                            max(group.maxOf { it.normY + it.normHeight }, cand.normY + cand.normHeight)
+                        )
+                    ) continue
 
                     // CRITICAL: Check bitmap for a drawn horizontal table border line between tail & cand!
                     if (bitmap != null && hasHorizontalBorderLine(bitmap, groupLeft, groupRight, tailBottom, cand.normY)) {
@@ -835,6 +852,39 @@ object PdfTextEditor {
         }
 
         return blocks
+    }
+
+    /** Detects a continuous vertical table rule between two text-column envelopes. */
+    private fun hasVerticalBorderLine(
+        bitmap: Bitmap,
+        normLeft: Float,
+        normRight: Float,
+        normTopY: Float,
+        normBottomY: Float
+    ): Boolean {
+        if (bitmap.isRecycled || normRight <= normLeft || normBottomY <= normTopY) return false
+        val bw = bitmap.width
+        val bh = bitmap.height
+        val x0 = (normLeft * bw).roundToInt().coerceIn(0, bw - 1)
+        val x1 = (normRight * bw).roundToInt().coerceIn(x0, bw - 1)
+        val y0 = (normTopY * bh).roundToInt().coerceIn(0, bh - 1)
+        val y1 = (normBottomY * bh).roundToInt().coerceIn(y0 + 1, bh - 1)
+        val sampleStep = max(1, (y1 - y0) / 32)
+
+        for (x in x0..x1) {
+            var dark = 0
+            var total = 0
+            for (y in y0..y1 step sampleStep) {
+                val pixel = bitmap.getPixel(x, y)
+                val luminance = 0.299 * Color.red(pixel) +
+                    0.587 * Color.green(pixel) +
+                    0.114 * Color.blue(pixel)
+                if (luminance < 115) dark++
+                total++
+            }
+            if (total >= 5 && dark.toFloat() / total >= 0.72f) return true
+        }
+        return false
     }
 
     /** Detects a dark drawn table rule between two vertically adjacent lines. */
@@ -955,6 +1005,7 @@ object PdfTextEditor {
     private class RichLineStripper(
         private val pageW: Float,
         private val pageH: Float,
+        private val pageBitmap: Bitmap?,
         private val onLineReady: (ExtractedLine) -> Unit
     ) : PDFTextStripper() {
 
@@ -969,9 +1020,12 @@ object PdfTextEditor {
                 if (currentChunk.isNotEmpty()) {
                     val prev = currentChunk.last()
                     val avgSize = max(prev.fontSizeInPt, tp.fontSizeInPt).coerceAtLeast(6f)
-                    val gap = tp.xDirAdj - (prev.xDirAdj + prev.widthDirAdj)
+                    val prevRight = prev.xDirAdj + prev.widthDirAdj
+                    val gap = tp.xDirAdj - prevRight
                     val vShift = abs(tp.yDirAdj - prev.yDirAdj)
-                    if (gap > avgSize * 2.2f || vShift > avgSize * 0.6f) {
+                    val crossesTableColumnRule = gap > 0f &&
+                        hasVerticalBorderBetween(prevRight, tp.xDirAdj, prev.yDirAdj, tp.yDirAdj, avgSize)
+                    if (crossesTableColumnRule || gap > avgSize * 2.2f || vShift > avgSize * 0.6f) {
                         columnChunks.add(currentChunk)
                         currentChunk = mutableListOf()
                     }
@@ -1029,12 +1083,15 @@ object PdfTextEditor {
 
                 val first = nonBlank.firstOrNull { !it.unicode.isNullOrBlank() } ?: continue
                 val last = nonBlank.lastOrNull { !it.unicode.isNullOrBlank() } ?: continue
+                // Use the PDF text font size for geometry. heightDir is derived from
+                // the font bounding box and transformed graphics matrix; it can be much
+                // larger than the visible font size on some PDFs. Using max(fontSizeInPt,
+                // heightDir) inflated line boxes and caused white masks to cover nearby rows.
                 val dominantSize = nonBlank
                     .filter { !it.unicode.isNullOrBlank() }
-                    .map { max(it.fontSizeInPt, it.heightDir * 1.15f) }
+                    .map { resolveFontSizePt(it) }
                     .sorted()
                     .let { if (it.isEmpty()) 12f else it[it.size / 2] }
-                    .coerceIn(5f, 96f)
 
                 val minX = first.xDirAdj.coerceIn(0f, pageW)
                 val maxX = (last.xDirAdj + last.widthDirAdj).coerceIn(minX + 4f, pageW)
@@ -1057,6 +1114,50 @@ object PdfTextEditor {
             }
         }
 
+        /**
+         * Detect a rendered vertical table rule in the horizontal gap between adjacent
+         * PDF text positions. This prevents a left-cell label and a neighbouring amount
+         * from being emitted as one editable line/block.
+         */
+        private fun hasVerticalBorderBetween(
+            leftPt: Float,
+            rightPt: Float,
+            leftBaselinePt: Float,
+            rightBaselinePt: Float,
+            fontSizePt: Float
+        ): Boolean {
+            val bitmap = pageBitmap ?: return false
+            if (bitmap.isRecycled || rightPt <= leftPt) return false
+
+            val scaleX = bitmap.width / pageW.coerceAtLeast(1f)
+            val scaleY = bitmap.height / pageH.coerceAtLeast(1f)
+            val xStart = (leftPt * scaleX).roundToInt().coerceIn(0, bitmap.width - 1)
+            val xEnd = (rightPt * scaleX).roundToInt().coerceIn(xStart, bitmap.width - 1)
+            if (xEnd - xStart < 1) return false
+
+            val baseline = ((leftBaselinePt + rightBaselinePt) * 0.5f) * scaleY
+            val halfHeight = (fontSizePt * 1.15f * scaleY).coerceAtLeast(3f)
+            val yStart = (baseline - halfHeight).roundToInt().coerceIn(0, bitmap.height - 1)
+            val yEnd = (baseline + halfHeight * 0.45f).roundToInt().coerceIn(yStart + 1, bitmap.height - 1)
+            val sampleStep = max(1, (yEnd - yStart) / 24)
+
+            for (x in xStart..xEnd) {
+                var dark = 0
+                var total = 0
+                for (y in yStart..yEnd step sampleStep) {
+                    val pixel = bitmap.getPixel(x, y)
+                    val luminance = 0.299 * Color.red(pixel) +
+                        0.587 * Color.green(pixel) +
+                        0.114 * Color.blue(pixel)
+                    if (luminance < 115) dark++
+                    total++
+                }
+                // A table rule is a continuous dark stroke; text glyphs are not.
+                if (total >= 5 && dark.toFloat() / total >= 0.72f) return true
+            }
+            return false
+        }
+
         private data class StyleMeta(
             val rawName: String,
             val cleanName: String,
@@ -1065,6 +1166,17 @@ object PdfTextEditor {
             val isItalic: Boolean,
             val sizePt: Float
         )
+
+        private fun resolveFontSizePt(tp: TextPosition): Float {
+            val ptSize = tp.fontSizeInPt
+            val heightFallback = tp.heightDir * 1.15f
+            return when {
+                ptSize.isFinite() && ptSize in 4f..96f -> ptSize
+                heightFallback.isFinite() && heightFallback in 4f..96f -> heightFallback
+                ptSize.isFinite() -> ptSize.coerceIn(5f, 96f)
+                else -> 12f
+            }
+        }
 
         private fun readStyleMeta(tp: TextPosition): StyleMeta {
             val rawFontName = tp.font?.name.orEmpty()
@@ -1081,16 +1193,7 @@ object PdfTextEditor {
                 (desc != null && (desc.isForceBold || desc.fontWeight >= 600f))
             val isItalic = lower.contains("italic") || lower.contains("oblique") ||
                 (desc != null && desc.isItalic)
-            // fontSizeInPt already accounts for the page's text matrix. heightDir is in
-            // text space and on some PDFs it is many times larger, so it is only a
-            // fallback. Taking max() of the two blew the replacement text up to 96 pt.
-            val ptSize = tp.fontSizeInPt
-            val heightSize = tp.heightDir * 1.15f
-            val sz = when {
-                ptSize in 4f..96f -> ptSize
-                heightSize in 4f..96f -> heightSize
-                else -> ptSize.coerceIn(5f, 96f)
-            }
+            val sz = resolveFontSizePt(tp)
             return StyleMeta(rawFontName, clean, family, isBold, isItalic, sz)
         }
 
