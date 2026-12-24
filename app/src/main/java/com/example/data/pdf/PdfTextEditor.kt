@@ -1029,12 +1029,15 @@ object PdfTextEditor {
 
                 val first = nonBlank.firstOrNull { !it.unicode.isNullOrBlank() } ?: continue
                 val last = nonBlank.lastOrNull { !it.unicode.isNullOrBlank() } ?: continue
+                // Use the PDF text font size for geometry. heightDir is derived from
+                // the font bounding box and transformed graphics matrix; it can be much
+                // larger than the visible font size on some PDFs. Using max(fontSizeInPt,
+                // heightDir) inflated line boxes and caused white masks to cover nearby rows.
                 val dominantSize = nonBlank
                     .filter { !it.unicode.isNullOrBlank() }
-                    .map { max(it.fontSizeInPt, it.heightDir * 1.15f) }
+                    .map { resolveFontSizePt(it) }
                     .sorted()
                     .let { if (it.isEmpty()) 12f else it[it.size / 2] }
-                    .coerceIn(5f, 96f)
 
                 val minX = first.xDirAdj.coerceIn(0f, pageW)
                 val maxX = (last.xDirAdj + last.widthDirAdj).coerceIn(minX + 4f, pageW)
@@ -1081,16 +1084,18 @@ object PdfTextEditor {
                 (desc != null && (desc.isForceBold || desc.fontWeight >= 600f))
             val isItalic = lower.contains("italic") || lower.contains("oblique") ||
                 (desc != null && desc.isItalic)
-            // fontSizeInPt already accounts for the page's text matrix. heightDir is in
-            // text space and on some PDFs it is many times larger, so it is only a
-            // fallback. Taking max() of the two blew the replacement text up to 96 pt.
+        private fun resolveFontSizePt(tp: TextPosition): Float {
             val ptSize = tp.fontSizeInPt
-            val heightSize = tp.heightDir * 1.15f
-            val sz = when {
-                ptSize in 4f..96f -> ptSize
-                heightSize in 4f..96f -> heightSize
-                else -> ptSize.coerceIn(5f, 96f)
+            val heightFallback = tp.heightDir * 1.15f
+            return when {
+                ptSize.isFinite() && ptSize in 4f..96f -> ptSize
+                heightFallback.isFinite() && heightFallback in 4f..96f -> heightFallback
+                ptSize.isFinite() -> ptSize.coerceIn(5f, 96f)
+                else -> 12f
             }
+        }
+
+            val sz = resolveFontSizePt(tp)
             return StyleMeta(rawFontName, clean, family, isBold, isItalic, sz)
         }
 
