@@ -1069,6 +1069,17 @@ object PdfTextEditor {
             val sizePt: Float
         )
 
+        private fun resolveFontSizePt(tp: TextPosition): Float {
+            val ptSize = tp.fontSizeInPt
+            val heightFallback = tp.heightDir * 1.15f
+            return when {
+                ptSize.isFinite() && ptSize in 4f..96f -> ptSize
+                heightFallback.isFinite() && heightFallback in 4f..96f -> heightFallback
+                ptSize.isFinite() -> ptSize.coerceIn(5f, 96f)
+                else -> 12f
+            }
+        }
+
         private fun readStyleMeta(tp: TextPosition): StyleMeta {
             val rawFontName = tp.font?.name.orEmpty()
             val clean = if (rawFontName.length > 7 && rawFontName[6] == '+') rawFontName.substring(7) else rawFontName
@@ -1084,17 +1095,6 @@ object PdfTextEditor {
                 (desc != null && (desc.isForceBold || desc.fontWeight >= 600f))
             val isItalic = lower.contains("italic") || lower.contains("oblique") ||
                 (desc != null && desc.isItalic)
-        private fun resolveFontSizePt(tp: TextPosition): Float {
-            val ptSize = tp.fontSizeInPt
-            val heightFallback = tp.heightDir * 1.15f
-            return when {
-                ptSize.isFinite() && ptSize in 4f..96f -> ptSize
-                heightFallback.isFinite() && heightFallback in 4f..96f -> heightFallback
-                ptSize.isFinite() -> ptSize.coerceIn(5f, 96f)
-                else -> 12f
-            }
-        }
-
             val sz = resolveFontSizePt(tp)
             return StyleMeta(rawFontName, clean, family, isBold, isItalic, sz)
         }
