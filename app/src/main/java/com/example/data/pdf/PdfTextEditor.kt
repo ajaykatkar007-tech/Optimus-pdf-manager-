@@ -235,7 +235,7 @@ object PdfTextEditor {
                 pageW = box.width.coerceAtLeast(1f)
                 pageH = box.height.coerceAtLeast(1f)
 
-                val stripper = RichLineStripper(pageW, pageH) { line ->
+                val stripper = RichLineStripper(pageW, pageH, sampledBitmap) { line ->
                     rawLines.add(line)
                 }
                 stripper.sortByPosition = true
@@ -955,6 +955,7 @@ object PdfTextEditor {
     private class RichLineStripper(
         private val pageW: Float,
         private val pageH: Float,
+        private val pageBitmap: Bitmap?,
         private val onLineReady: (ExtractedLine) -> Unit
     ) : PDFTextStripper() {
 
@@ -969,9 +970,12 @@ object PdfTextEditor {
                 if (currentChunk.isNotEmpty()) {
                     val prev = currentChunk.last()
                     val avgSize = max(prev.fontSizeInPt, tp.fontSizeInPt).coerceAtLeast(6f)
-                    val gap = tp.xDirAdj - (prev.xDirAdj + prev.widthDirAdj)
+                    val prevRight = prev.xDirAdj + prev.widthDirAdj
+                    val gap = tp.xDirAdj - prevRight
                     val vShift = abs(tp.yDirAdj - prev.yDirAdj)
-                    if (gap > avgSize * 2.2f || vShift > avgSize * 0.6f) {
+                    val crossesTableColumnRule = gap > 0f &&
+                        hasVerticalBorderBetween(prevRight, tp.xDirAdj, prev.yDirAdj, tp.yDirAdj, avgSize)
+                    if (crossesTableColumnRule || gap > avgSize * 2.2f || vShift > avgSize * 0.6f) {
                         columnChunks.add(currentChunk)
                         currentChunk = mutableListOf()
                     }
@@ -1058,6 +1062,50 @@ object PdfTextEditor {
                     )
                 )
             }
+        }
+
+        /**
+         * Detect a rendered vertical table rule in the horizontal gap between adjacent
+         * PDF text positions. This prevents a left-cell label and a neighbouring amount
+         * from being emitted as one editable line/block.
+         */
+        private fun hasVerticalBorderBetween(
+            leftPt: Float,
+            rightPt: Float,
+            leftBaselinePt: Float,
+            rightBaselinePt: Float,
+            fontSizePt: Float
+        ): Boolean {
+            val bitmap = pageBitmap ?: return false
+            if (bitmap.isRecycled || rightPt <= leftPt) return false
+
+            val scaleX = bitmap.width / pageW.coerceAtLeast(1f)
+            val scaleY = bitmap.height / pageH.coerceAtLeast(1f)
+            val xStart = (leftPt * scaleX).roundToInt().coerceIn(0, bitmap.width - 1)
+            val xEnd = (rightPt * scaleX).roundToInt().coerceIn(xStart, bitmap.width - 1)
+            if (xEnd - xStart < 1) return false
+
+            val baseline = ((leftBaselinePt + rightBaselinePt) * 0.5f) * scaleY
+            val halfHeight = (fontSizePt * 1.15f * scaleY).coerceAtLeast(3f)
+            val yStart = (baseline - halfHeight).roundToInt().coerceIn(0, bitmap.height - 1)
+            val yEnd = (baseline + halfHeight * 0.45f).roundToInt().coerceIn(yStart + 1, bitmap.height - 1)
+            val sampleStep = max(1, (yEnd - yStart) / 24)
+
+            for (x in xStart..xEnd) {
+                var dark = 0
+                var total = 0
+                for (y in yStart..yEnd step sampleStep) {
+                    val pixel = bitmap.getPixel(x, y)
+                    val luminance = 0.299 * Color.red(pixel) +
+                        0.587 * Color.green(pixel) +
+                        0.114 * Color.blue(pixel)
+                    if (luminance < 115) dark++
+                    total++
+                }
+                // A table rule is a continuous dark stroke; text glyphs are not.
+                if (total >= 5 && dark.toFloat() / total >= 0.72f) return true
+            }
+            return false
         }
 
         private data class StyleMeta(
