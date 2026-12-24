@@ -760,8 +760,25 @@ object PdfTextEditor {
                     // Check horizontal alignment/column overlap (never merge Sender column with Receiver column!)
                     val leftAligned = abs(cand.normX - groupLeft) * pageW < max(tailFontPt * 2.2f, 24f)
                     val centerAligned = abs(((cand.normX + candRight) - (groupLeft + groupRight)) * 0.5f) * pageW < 26f
-                    val overlapsHorizontally = min(groupRight, candRight) > max(groupLeft, cand.normX) - 0.01f
+                    // Permit only a tiny glyph-bound overlap. The previous 1%-of-page
+                    // tolerance could bridge a narrow table-cell gap and merge columns.
+                    val overlapTolerance = (1.5f / pageW.coerceAtLeast(1f))
+                    val overlapsHorizontally =
+                        min(groupRight, candRight) > max(groupLeft, cand.normX) - overlapTolerance
                     if (!(overlapsHorizontally && (leftAligned || centerAligned))) continue
+
+                    // Never merge neighbouring cells when a rendered vertical table rule
+                    // separates their horizontal envelopes.
+                    val horizontalGap = max(groupLeft, cand.normX) - min(groupRight, candRight)
+                    if (bitmap != null && horizontalGap >= 0f &&
+                        hasVerticalBorderLine(
+                            bitmap,
+                            min(groupRight, candRight),
+                            max(groupLeft, cand.normX),
+                            min(group.minOf { it.normY }, cand.normY),
+                            max(group.maxOf { it.normY + it.normHeight }, cand.normY + cand.normHeight)
+                        )
+                    ) continue
 
                     // CRITICAL: Check bitmap for a drawn horizontal table border line between tail & cand!
                     if (bitmap != null && hasHorizontalBorderLine(bitmap, groupLeft, groupRight, tailBottom, cand.normY)) {
@@ -835,6 +852,39 @@ object PdfTextEditor {
         }
 
         return blocks
+    }
+
+    /** Detects a continuous vertical table rule between two text-column envelopes. */
+    private fun hasVerticalBorderLine(
+        bitmap: Bitmap,
+        normLeft: Float,
+        normRight: Float,
+        normTopY: Float,
+        normBottomY: Float
+    ): Boolean {
+        if (bitmap.isRecycled || normRight <= normLeft || normBottomY <= normTopY) return false
+        val bw = bitmap.width
+        val bh = bitmap.height
+        val x0 = (normLeft * bw).roundToInt().coerceIn(0, bw - 1)
+        val x1 = (normRight * bw).roundToInt().coerceIn(x0, bw - 1)
+        val y0 = (normTopY * bh).roundToInt().coerceIn(0, bh - 1)
+        val y1 = (normBottomY * bh).roundToInt().coerceIn(y0 + 1, bh - 1)
+        val sampleStep = max(1, (y1 - y0) / 32)
+
+        for (x in x0..x1) {
+            var dark = 0
+            var total = 0
+            for (y in y0..y1 step sampleStep) {
+                val pixel = bitmap.getPixel(x, y)
+                val luminance = 0.299 * Color.red(pixel) +
+                    0.587 * Color.green(pixel) +
+                    0.114 * Color.blue(pixel)
+                if (luminance < 115) dark++
+                total++
+            }
+            if (total >= 5 && dark.toFloat() / total >= 0.72f) return true
+        }
+        return false
     }
 
     /** Detects a dark drawn table rule between two vertically adjacent lines. */
